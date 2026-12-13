@@ -27,9 +27,8 @@ from app.core.config import get_settings, llm_extra_headers
 ORIGINAL_THRESHOLD = 300
 # LLM 输入安全阀：正常文章远小于此，只用来防异常超长源把上下文撑爆
 MAX_INPUT_CHARS = 50_000
-# 摘要输出：目标 180 字，信息密度优先时最多 300 字（不为凑字数删事实）；
-# 上限 20K 是给 reasoning_effort=low 的推理 token 留余量，正文仍由 prompt 控制长度
-SUMMARY_MAX_TOKENS = 20000
+# 摘要输出：目标 180 字，信息密度优先时最多 300 字（不为凑字数删事实）
+SUMMARY_MAX_TOKENS = 1024
 CONCURRENCY = 4
 MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = (2, 6, 15)
@@ -118,7 +117,7 @@ class ArticleSummarizer:
             ],
             "temperature": 0.2,
             "max_tokens": SUMMARY_MAX_TOKENS,
-            "reasoning_effort": "low",  # 允许低强度推理，20K 上限避免推理挤占正文
+            "reasoning_effort": "none",  # 推理模型会吃掉 token，关掉避免正文被截
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",

@@ -167,9 +167,9 @@ class EventRouter:
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.0,
-            "max_tokens": 20000,
+            "max_tokens": 2000,
             "response_format": {"type": "json_object"},
-            "reasoning_effort": "low",
+            "reasoning_effort": "none",
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -184,7 +184,9 @@ class EventRouter:
             try:
                 async with self._sem:
                     await self._wait_if_needed()
-                    async with httpx.AsyncClient(timeout=60.0) as client:
+                    # 批量判定的 prompt 有数千 token，Mac 本地推理 prefill 慢，
+                    # 60s 会误杀正常请求，放宽到 120s
+                    async with httpx.AsyncClient(timeout=120.0) as client:
                         resp = await client.post(
                             f"{self.base_url}/chat/completions",
                             headers=headers,
