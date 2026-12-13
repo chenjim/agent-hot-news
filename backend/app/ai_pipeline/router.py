@@ -167,9 +167,9 @@ class EventRouter:
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.0,
-            "max_tokens": 2000,
+            "max_tokens": 20000,
             "response_format": {"type": "json_object"},
-            "reasoning_effort": "none",
+            "reasoning_effort": "low",
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",

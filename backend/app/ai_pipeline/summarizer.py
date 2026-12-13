@@ -133,9 +133,9 @@ class SummarizerService:
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.3,
-            "max_tokens": 700,
+            "max_tokens": 20000,
             "response_format": {"type": "json_object"},
-            "reasoning_effort": "none",  # 关闭 deepseek-v4-flash 思维链，避免挤占 content
+            "reasoning_effort": "low",  # 允许低强度推理，20K 上限给推理 token 留余量
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
