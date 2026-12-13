@@ -11,9 +11,9 @@
 关键点：**探测不走出站代理**（``trust_env=False``），模拟国内浏览器直连 —— 否则
 Google News、FT 这类"走代理能通、访客打不开"的链接会被误判为可用。
 
-缓存：成功 24h，失败 2h（网络抖动不应长期判死一个链接）。结论同时写 Redis
-（``probe:url:<sha1>``，与内存同样的 TTL），进程重启或多 worker 时仍能命中；
-内存字典只是 Redis 之上的快路径。
+缓存：成功 24h，失败 2h（网络抖动不应长期判死一个链接）。结论同时写 PostgreSQL
+的 ``url_probe_cache`` 表（UNLOGGED，与内存同样的 TTL），进程重启后仍能命中；
+内存字典只是 PG 之上的快路径。
 
 接口侧用 ``get_probe_cache`` 只读结论、``warm`` 后台补冷：详情页不再为探测
 阻塞请求（此前单链接最长 5s、整页预算 7s，首次打开能卡到 7s）。
@@ -29,7 +29,7 @@ from urllib.parse import quote
 import httpx
 from loguru import logger
 
-from app.cache.redis_client import get_redis_client
+from app.cache.probe_cache import load_probe_results, save_probe_result
 
 PROBE_TIMEOUT = 5.0          # 单个链接探测上限
 CONCURRENCY = 4              # 并发探测上限
@@ -83,28 +83,29 @@ def _cached(url: str) -> Optional[bool]:
     return ok
 
 
-def _redis_key(url: str) -> str:
-    return "probe:url:" + hashlib.sha1(url.encode()).hexdigest()
+def _url_hash(url: str) -> str:
+    return hashlib.sha1(url.encode()).hexdigest()
 
 
-async def _load_from_redis(url: str) -> Optional[bool]:
-    """读 Redis 结论并回填内存缓存；Redis 不可用时静默降级为纯内存模式。"""
+async def _load_from_store(url: str) -> Optional[bool]:
+    """读 PG 结论并回填内存缓存；存储不可用时静默降级为纯内存模式。"""
+    url_hash = _url_hash(url)
     try:
-        raw = await get_redis_client().get(_redis_key(url))
+        found = await load_probe_results([url_hash])
     except Exception as exc:  # noqa: BLE001
         logger.debug(f"URL 探测缓存读取失败 {type(exc).__name__}: {url[:100]}")
         return None
-    if raw is None:
+    ok = found.get(url_hash)
+    if ok is None:
         return None
-    ok = raw == "1"
     _cache[url] = (ok, time.time() + (OK_TTL if ok else FAIL_TTL))
     return ok
 
 
-async def _save_to_redis(url: str, ok: bool) -> None:
+async def _save_to_store(url: str, ok: bool) -> None:
     ttl = OK_TTL if ok else FAIL_TTL
     try:
-        await get_redis_client().setex(_redis_key(url), ttl, "1" if ok else "0")
+        await save_probe_result(_url_hash(url), ok, ttl)
     except Exception as exc:  # noqa: BLE001
         logger.debug(f"URL 探测缓存写入失败 {type(exc).__name__}: {url[:100]}")
 
@@ -194,14 +195,14 @@ async def is_browsable(url: Optional[str]) -> bool:
     # 反爬白名单直接判可用，并覆盖旧的探测结论
     if is_trusted_url(target):
         _cache[target] = (True, time.time() + OK_TTL)
-        await _save_to_redis(target, True)
+        await _save_to_store(target, True)
         return True
 
     hit = _cached(target)
     if hit is not None:
         return hit
 
-    remote = await _load_from_redis(target)
+    remote = await _load_from_store(target)
     if remote is not None:
         return remote
 
@@ -213,14 +214,14 @@ async def is_browsable(url: Optional[str]) -> bool:
             return False
 
     _cache[target] = (ok, time.time() + (OK_TTL if ok else FAIL_TTL))
-    await _save_to_redis(target, ok)
+    await _save_to_store(target, ok)
     if not ok:
         logger.info(f"来源链接不可浏览（将走搜索兜底）: {target[:120]}")
     return ok
 
 
 async def get_probe_cache(urls: list) -> Dict[str, bool]:
-    """只读已有结论（内存优先，其次 Redis），绝不发起网络探测。
+    """只读已有结论（内存优先，其次 PG 缓存表），绝不发起网络探测。
 
     未命中的 URL 不出现在返回值里，由调用方按 ``is_browser_url`` 兜底，
     再用 ``warm`` 丢到后台补探测。
@@ -239,16 +240,17 @@ async def get_probe_cache(urls: list) -> Dict[str, bool]:
     if not missing:
         return result
 
+    hashes = {url: _url_hash(url) for url in missing}
     try:
-        values = await get_redis_client().mget([_redis_key(u) for u in missing])
+        found = await load_probe_results(list(hashes.values()))
     except Exception as exc:  # noqa: BLE001
         logger.debug(f"URL 探测缓存批量读取失败 {type(exc).__name__}")
         return result
 
-    for url, raw in zip(missing, values):
-        if raw is None:
+    for url, url_hash in hashes.items():
+        ok = found.get(url_hash)
+        if ok is None:
             continue
-        ok = raw == "1"
         _cache[url] = (ok, time.time() + (OK_TTL if ok else FAIL_TTL))
         result[url] = ok
     return result

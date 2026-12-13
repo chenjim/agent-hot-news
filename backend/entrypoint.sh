@@ -14,8 +14,8 @@ for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; do
   esac
 done
 
-# 等待 postgres/redis 就绪（slim 镜像无 pg_isready，用 python socket 探测）
-echo "[entrypoint] Waiting for postgres:5432 and redis:6379..."
+# 等待 postgres 就绪（slim 镜像无 pg_isready，用 python socket 探测）
+echo "[entrypoint] Waiting for postgres:5432..."
 python - <<'EOF'
 import socket, sys, time
 
@@ -29,7 +29,7 @@ def wait(host, port, timeout=60):
             time.sleep(1)
     return False
 
-ok = wait("postgres", 5432) and wait("redis", 6379)
+ok = wait("postgres", 5432)
 sys.exit(0 if ok else 1)
 EOF
 

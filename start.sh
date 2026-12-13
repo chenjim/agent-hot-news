@@ -63,7 +63,7 @@ if [ "${1:-}" = "-f" ] || [ "${1:-}" = "--foreground" ]; then
     exit 0
 fi
 
-echo "[INFO] Starting Redis, PostgreSQL, Backend & Frontend (docker compose up -d --build)"
+echo "[INFO] Starting PostgreSQL, Backend & Frontend (docker compose up -d --build)"
 $COMPOSE up -d --build
 
 # 等待 PostgreSQL
@@ -78,25 +78,6 @@ for i in {1..15}; do
     sleep 2
 done
 [ "$PG_READY" = true ] || echo "[WARN] PostgreSQL not ready after 30s, check: docker compose logs postgres --tail 20"
-
-# 等待 Redis
-echo "[INFO] Waiting for Redis..."
-REDIS_READY=false
-for i in {1..10}; do
-    if $COMPOSE exec -T redis redis-cli ping 2>/dev/null | grep -q PONG; then
-        echo "[INFO] Redis is ready"
-        REDIS_READY=true
-        break
-    fi
-    # fallback: host redis-cli if container exec not ready
-    if redis-cli -p 51179 ping 2>/dev/null | grep -q PONG; then
-        echo "[INFO] Redis is ready (via host port)"
-        REDIS_READY=true
-        break
-    fi
-    sleep 1
-done
-[ "$REDIS_READY" = true ] || echo "[WARN] Redis not ready after 10s, check: docker compose logs redis --tail 20"
 
 # 健康检查：curl / wget / python 三选一（宿主机不一定有 curl）
 health_ok() {

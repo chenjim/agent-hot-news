@@ -9,7 +9,6 @@ _ENV_FILE_PATH = _PROJECT_ROOT / ".env"
 class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "postgresql+psycopg2://hotnews:hotnews@localhost:51132/hotnews"
-    REDIS_URL: str = "redis://localhost:51179/0"
     # Tianapi
     TIANAPI_KEY: str = ""
 

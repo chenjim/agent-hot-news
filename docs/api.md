@@ -45,7 +45,7 @@ WRITE_TOKEN=<写令牌>    # 保护所有写接口
 2. **接口不返回原文**。`/hot-events/{id}` 的 `sources[]` 不含 `content` 字段。
 3. **链接可浏览性**。`sources[].browsable` 表示该链接能否在浏览器打开：
    - 伪 URL（`tianapi://` 等）或探测失败（403、超时、非网页）→ `false`，前端用标题走必应搜索兜底；
-   - 探测不走出站代理（和访客直连一致），结论写入 Redis（`probe:url:<sha1>`）并同步内存缓存，成功 24h、失败 2h；
+   - 探测不走出站代理（和访客直连一致），结论写入 PostgreSQL 的 `url_probe_cache` 表（UNLOGGED，sha1 去重）并同步内存缓存，成功 24h、失败 2h；
    - 只探测解析到公网地址的链接（环回/私网/链路本地/元数据地址一律拦截，防 SSRF）；
    - 详情接口只读缓存结论、不阻塞等待探测；未命中先按「是 http 就算可用」返回，并丢后台预热补结论。
 4. 存量原文回填：`backend/scripts/purge_originals.py`（先 `--dry-run` 看数量）。

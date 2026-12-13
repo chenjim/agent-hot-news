@@ -1,3 +1,4 @@
+import json
 import pytest
 import httpx
 from datetime import datetime, timezone
@@ -600,6 +601,99 @@ class TestBaiduHotCollector:
         # _normalize_url strips query params — this would be the old buggy behaviour
         assert collector._normalize_url(url1) == collector._normalize_url(url2)
         # The collector now uses the full URL (verified in test_fetch_baidu_hot_success)
+
+    @pytest.mark.asyncio
+    async def test_fetch_baidu_hot_from_s_data(self):
+        """页面内嵌 s-data 是主解析路径，不依赖 CSS 类名哈希。"""
+        payload = {
+            "data": {
+                "cards": [
+                    {
+                        "component": "hotList",
+                        "content": [
+                            {
+                                "word": "测试标题",
+                                "desc": "摘要一",
+                                "hotScore": "7,904,459",
+                                "index": 0,
+                                "rawUrl": "https://www.baidu.com/s?wd=%E6%B5%8B%E8%AF%95%E6%A0%87%E9%A2%98",
+                            },
+                            {
+                                "word": "第二条",
+                                "desc": "",
+                                "hotScore": "890123",
+                                "index": 1,
+                                "rawUrl": "https://www.baidu.com/s?wd=%E7%AC%AC%E4%BA%8C%E6%9D%A1",
+                            },
+                        ],
+                    }
+                ]
+            }
+        }
+        html = (
+            '<html><body><div class="category-wrap_NEWHASH">占位</div>'
+            f"<!--s-data:{json.dumps(payload, ensure_ascii=False)}--></body></html>"
+        )
+
+        mock_response = MagicMock()
+        mock_response.text = html
+        mock_response.raise_for_status = MagicMock()
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.get = AsyncMock(return_value=mock_response)
+
+        collector = BaiduHotCollector(
+            {"name": "baidu_hot", "endpoint": "https://top.baidu.com/board?tab=realtime", "config": {}}
+        )
+
+        with patch("app.collectors.baidu_hot_collector.httpx.AsyncClient", return_value=mock_client):
+            with patch("app.utils.cookies.load_cookie", return_value="test=1"):
+                articles = await collector.fetch()
+
+        assert len(articles) == 2
+        assert articles[0].title == "测试标题"
+        assert articles[0].summary == "摘要一"
+        assert articles[0].raw_hot_score == 7904459.0
+        assert articles[0].extra["rank"] == 1
+        assert articles[0].url == "https://www.baidu.com/s?wd=%E6%B5%8B%E8%AF%95%E6%A0%87%E9%A2%98"
+        assert articles[1].title == "第二条"
+        assert articles[1].summary is None
+        assert articles[1].extra["rank"] == 2
+
+    @pytest.mark.asyncio
+    async def test_fetch_baidu_hot_html_fallback_new_class_hash(self):
+        """无 s-data 时兜底解析，类名哈希变化不影响结果。"""
+        html = """<html><body>
+        <div class="category-wrap_YGL2I horizontal_jSSMn">
+            <a class="img-wrapper_nt_oV" href="https://www.baidu.com/s?wd=%E6%B5%8B%E8%AF%95%E6%A0%87%E9%A2%98"></a>
+            <div class="index_2zFy4">1</div>
+            <div class="hot-index_37SzN">7,904,459</div>
+        </div>
+        </body></html>"""
+
+        mock_response = MagicMock()
+        mock_response.text = html
+        mock_response.raise_for_status = MagicMock()
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.get = AsyncMock(return_value=mock_response)
+
+        collector = BaiduHotCollector(
+            {"name": "baidu_hot", "endpoint": "https://top.baidu.com/board?tab=realtime", "config": {}}
+        )
+
+        with patch("app.collectors.baidu_hot_collector.httpx.AsyncClient", return_value=mock_client):
+            with patch("app.utils.cookies.load_cookie", return_value=""):
+                articles = await collector.fetch()
+
+        assert len(articles) == 1
+        assert articles[0].title == "测试标题"
+        assert articles[0].raw_hot_score == 7904459.0
+        assert articles[0].extra["rank"] == 1
 
 
 class TestGitHubTrendingCollector:

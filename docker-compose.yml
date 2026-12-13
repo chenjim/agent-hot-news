@@ -1,20 +1,6 @@
 # 开机自启：restart 刻意为 "no" —— dockerd 开机会把带策略的容器一波并行恢复，
 # 全机容器统一由宿主 ~/.local/bin/containers-stagger.sh（root crontab @reboot）自动分批拉起
 services:
-  redis:
-    image: redis:7.4.8-alpine
-    container_name: hotnews-redis
-    restart: "no"
-    ports:
-      - "51179:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
   postgres:
     image: pgvector/pgvector:pg17
     container_name: hotnews-postgres
@@ -51,19 +37,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
     environment:
       # 容器内通过服务名访问，覆盖 .env 中的 localhost
       DATABASE_URL: postgresql+psycopg2://hotnews:hotnews@postgres:5432/hotnews
-      REDIS_URL: redis://redis:6379/0
       # 运行时代理：采集器 + LLM 出站走代理；内部服务名直连不走代理
       HTTP_PROXY: ${HTTP_PROXY-http://192.168.31.165:7890}
       HTTPS_PROXY: ${HTTPS_PROXY-http://192.168.31.165:7890}
       http_proxy: ${HTTP_PROXY-http://192.168.31.165:7890}
       https_proxy: ${HTTPS_PROXY-http://192.168.31.165:7890}
-      NO_PROXY: localhost,127.0.0.1,postgres,redis,backend,host.docker.internal
-      no_proxy: localhost,127.0.0.1,postgres,redis,backend,host.docker.internal
+      NO_PROXY: localhost,127.0.0.1,postgres,backend,host.docker.internal
+      no_proxy: localhost,127.0.0.1,postgres,backend,host.docker.internal
     env_file:
       - .env
     volumes:
@@ -100,5 +83,4 @@ services:
         condition: service_healthy
 
 volumes:
-  redis_data:
   pgdata:

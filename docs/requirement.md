@@ -227,7 +227,7 @@ Source（来源配置）
 | 层级 | 推荐方案 | 备选 |
 |------|----------|------|
 | **后端语言** | Python (FastAPI / Flask) | Node.js + Express |
-| **数据库** | PostgreSQL + Redis | MongoDB + Redis |
+| **数据库** | PostgreSQL（UNLOGGED 表做缓存） | MongoDB + Redis |
 | **AI / Embedding** | OpenAI API / 通义千问 API | Ollama 本地模型 |
 | **聚类** | sklearn (DBSCAN) + sentence-transformers | 纯 LLM 聚类 |
 | **任务调度** | Celery + Redis | APScheduler |

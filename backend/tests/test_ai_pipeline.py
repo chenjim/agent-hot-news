@@ -163,6 +163,55 @@ class TestSummarizerService:
         assert result["entities"] == ["OpenAI"]
 
     @pytest.mark.asyncio
+    async def test_summarize_cluster_rejects_placeholder_values(self):
+        """LLM 照抄 prompt 模板的 "..." 占位符时按失败处理，走兜底（事件 #5948）。"""
+        service = SummarizerService()
+        mock_content = (
+            '{"title": "...", "summary": "...", "detail": "...", '
+            '"category": "other", "sentiment": "neutral", "entities": []}'
+        )
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.json.return_value = {
+            "choices": [{"message": {"content": mock_content}}]
+        }
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.post.return_value = mock_response
+
+        with patch("app.ai_pipeline.summarizer.httpx.AsyncClient", return_value=mock_client), \
+                patch("app.ai_pipeline.summarizer.asyncio.sleep", new=AsyncMock()):
+            result = await service.summarize_cluster(
+                ["马尔代夫宣布：进入国家灾害状态"],
+                ["...", "12月10日，马尔代夫总统宣布该国进入国家灾害状态"],
+            )
+
+        # 占位符被拒后走兜底，且兜底要跳过 "..." 取第一条真实摘要
+        assert result["summary"] == "12月10日，马尔代夫总统宣布该国进入国家灾害状态"
+        assert result["summary"] != "..."
+        assert result["detail"] != "..."
+
+    @pytest.mark.asyncio
+    async def test_summarize_cluster_fallback_skips_placeholder_summaries(self):
+        """兜底路径也不能用 "..." 填充摘要，只用占位摘要时用标题兜。"""
+        service = SummarizerService()
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.post.side_effect = Exception("API Error")
+
+        with patch("app.ai_pipeline.summarizer.httpx.AsyncClient", return_value=mock_client), \
+                patch("app.ai_pipeline.summarizer.asyncio.sleep", new=AsyncMock()):
+            result = await service.summarize_cluster(["事件标题"], ["..."])
+
+        assert result["summary"] == "事件标题"
+        assert result["detail"] == "事件标题"
+
+    @pytest.mark.asyncio
     async def test_summarize_cluster_fallback(self):
         service = SummarizerService()
 
@@ -171,7 +220,8 @@ class TestSummarizerService:
         mock_client.__aexit__ = AsyncMock(return_value=False)
         mock_client.post.side_effect = Exception("API Error")
 
-        with patch("app.ai_pipeline.summarizer.httpx.AsyncClient", return_value=mock_client):
+        with patch("app.ai_pipeline.summarizer.httpx.AsyncClient", return_value=mock_client), \
+                patch("app.ai_pipeline.summarizer.asyncio.sleep", new=AsyncMock()):
             result = await service.summarize_cluster(["Fallback Title"], ["Fallback Summary"])
 
         assert result["title"] == "Fallback Title"

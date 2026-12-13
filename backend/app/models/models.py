@@ -83,6 +83,19 @@ class EventArticle(Base):
     article = relationship("Article", back_populates="event_articles")
 
 
+class UrlProbeCache(Base):
+    """来源链接可浏览性结论缓存（替代原 Redis 的 probe:url:<sha1>）。
+
+    PG 侧由迁移 006 建成 UNLOGGED 表：不写 WAL，崩溃恢复后自动清空，
+    等价于不落盘的缓存。模型上不带 UNLOGGED 前缀，避免 SQLite 测试建表失败。
+    """
+    __tablename__ = "url_probe_cache"
+
+    url_hash = Column(String(40), primary_key=True)  # sha1(url) 十六进制
+    browsable = Column(Boolean, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class Source(Base):
     __tablename__ = "sources"
 

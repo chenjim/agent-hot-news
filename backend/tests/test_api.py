@@ -173,7 +173,7 @@ class TestHotEventsAPI:
         assert "https://example.com/a" in warmed
 
     def test_get_hot_event_detail_respects_cached_probe(self, client, db, monkeypatch):
-        """Redis/内存里已有「不可浏览」结论时，详情接口直接采用。"""
+        """PG 缓存/内存里已有「不可浏览」结论时，详情接口直接采用。"""
         from app.api.v1.endpoints import hot_events as hot_events_module
 
         async def fake_probe_cache(urls):

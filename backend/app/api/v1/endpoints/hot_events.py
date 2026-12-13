@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 from app.database import get_db
 from app.models.models import HotEvent, EventArticle, Article
 from app.schemas.hot_event import HotEventListItem, HotEventDetail
-from app.cache import cache_response
 from app.utils.timezone import get_tz
 from app.utils.url_probe import get_probe_cache, is_browser_url, warm
 
@@ -15,7 +14,6 @@ router = APIRouter()
 
 
 @router.get("", response_model=List[HotEventListItem])
-@cache_response(ttl=60)
 async def list_hot_events(
     category: Optional[str] = Query(None, description="Filter by category"),
     limit: int = Query(30, ge=1, le=300),
@@ -56,7 +54,7 @@ async def get_hot_event_detail(
 ):
     """Get detailed information about a specific hot event.
 
-    来源链接的可浏览性只读缓存结论（Redis 24h/2h + 内存），未命中先按
+    来源链接的可浏览性只读缓存结论（PG 表 24h/2h + 内存），未命中先按
     「是 http 就算可用」返回，再丢后台预热 —— 不再让访客等探测（此前首次
     打开最坏 7s）。响应本身不做整体缓存，避免把陈旧的 browsable 结论锁 60s。
     """
@@ -79,7 +77,7 @@ async def get_hot_event_detail(
     timeline = []
     sources = []
 
-    # 来源链接可浏览性：伪 URL 一律 false；http(s) 只读已有结论（Redis 24h/2h），
+    # 来源链接可浏览性：伪 URL 一律 false；http(s) 只读已有结论（PG 24h/2h），
     # 未命中的先在本次响应里按「是 http 就认为可用」兜底，再丢后台预热补结论。
     # 探测不走出站代理，和访客直连一致。
     probe = await get_probe_cache([a.url for _, a in event_articles])

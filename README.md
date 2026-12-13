@@ -80,7 +80,7 @@
 
 - Python 3.12+
 - Node.js 18+
-- Docker（PostgreSQL + Redis + 前端）
+- Docker（PostgreSQL + 前端）
 - OpenRouter API Key（支持 OpenAI、DeepSeek 等多模型，免费额度可用）
 
 ### 1. 克隆并配置
@@ -101,8 +101,7 @@ cp .env.example .env  # 如无 .env.example，手动创建 .env
 ```
 
 这会启动：
-- **PostgreSQL 17 + pgvector** (localhost:51132) — 向量存储 + HNSW 索引
-- **Redis** (localhost:51179) — API 缓存
+- **PostgreSQL 17 + pgvector** (localhost:51132) — 向量存储 + HNSW 索引 + 链接探测结论缓存
 - **前端** (localhost:51130) — React 应用
 - **后端** (localhost:51180) — FastAPI，自动创建 venv、执行 DB 迁移，并通过 systemd 管理
 

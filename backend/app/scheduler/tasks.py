@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.database import SessionLocal
+from app.cache.probe_cache import purge_expired
 from app.collectors.manager import CollectorManager
 from app.ai_pipeline.pipeline import AIPipeline
 from app.models.models import Article, HotEvent
@@ -249,8 +250,14 @@ def cleanup_task():
                 .delete(synchronize_session=False)
             )
 
+            # 清掉过期的链接探测结论（缓存表只增不减会拖慢查询）
+            expired_probes = await asyncio.to_thread(purge_expired)
+
             db.commit()
-            logger.info(f"Cleanup complete: {old_events} events, {old_articles} articles deleted")
+            logger.info(
+                f"Cleanup complete: {old_events} events, {old_articles} articles, "
+                f"{expired_probes} probe cache rows deleted"
+            )
         except Exception as e:
             logger.error(f"Cleanup task error: {e}")
             db.rollback()

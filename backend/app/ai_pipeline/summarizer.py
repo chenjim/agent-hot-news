@@ -30,6 +30,16 @@ _CATEGORY_ALIASES = {
 }
 
 
+def _is_placeholder(value) -> bool:
+    """判断字段值是否为占位内容：空串、纯空白、纯省略号。
+
+    实测 LLM 在材料贫乏时会照抄 prompt 里 JSON 模板的 "..." 占位符
+    （事件 #5948 的 summary/detail 因此变成了三个点），必须校验后再入库。
+    """
+    s = str(value or "").strip()
+    return not s or set(s) <= {"."}
+
+
 def normalize_category(value) -> str:
     """把 LLM 返回的分类收敛到 ``ALLOWED_CATEGORIES``，越界一律归 other。"""
     key = str(value or "").strip().lower()
@@ -178,6 +188,13 @@ class SummarizerService:
                     missing = required_fields - result.keys()
                     raise RuntimeError(f"Missing required fields: {missing}")
 
+                # 字段存在但值是占位符（照抄模板的 "..."）不算有效结果
+                placeholder_fields = [
+                    f for f in ("title", "summary", "detail") if _is_placeholder(result.get(f))
+                ]
+                if placeholder_fields:
+                    raise RuntimeError(f"Placeholder values in fields: {placeholder_fields}")
+
                 result["category"] = normalize_category(result.get("category"))
                 logger.info(f"Summarized cluster: {result.get('title', 'N/A')}")
                 return result
@@ -190,10 +207,14 @@ class SummarizerService:
                     continue
                 logger.error(f"Summarization failed after {max_retries} attempts: {e}")
 
+        # 兜底也不能拿 "..." 这类占位摘要填充（采集源如 tianapi 的摘要就是 "..."），
+        # 挑第一条非占位摘要，没有就用标题兜
+        real_summaries = [s for s in summaries if not _is_placeholder(s)]
+        fallback_summary = (real_summaries[0] if real_summaries else "").strip()
         return {
             "title": titles[0][:20] if titles else "未知事件",
-            "summary": summaries[0][:60] if summaries else "暂无摘要",
-            "detail": summaries[0][:300] if summaries else "暂无详情",
+            "summary": (fallback_summary or (titles[0][:60] if titles else ""))[:60],
+            "detail": (fallback_summary or (titles[0][:300] if titles else ""))[:300],
             "category": "other",
             "sentiment": "neutral",
             "entities": [],

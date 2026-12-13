@@ -37,20 +37,18 @@ class TestProbeGuard:
         assert await url_probe._probe("http://169.254.169.254/latest/meta-data/") is False
 
 
-class TestProbeRedisCache:
-    class FakeRedis:
+class TestProbeStoreCache:
+    class FakeStore:
         def __init__(self):
             self.data = {}
+            self.ttls = {}
 
-        async def get(self, key):
-            return self.data.get(key)
+        async def load(self, hashes):
+            return {h: self.data[h] for h in hashes if h in self.data}
 
-        async def mget(self, keys):
-            return [self.data.get(k) for k in keys]
-
-        async def setex(self, key, ttl, value):
-            self.data[key] = value[0] if isinstance(value, tuple) else value
-            self.data[key + ":ttl"] = ttl
+        async def save(self, url_hash, browsable, ttl):
+            self.data[url_hash] = browsable
+            self.ttls[url_hash] = ttl
 
     @pytest.fixture(autouse=True)
     def _clean_memory_cache(self):
@@ -61,9 +59,10 @@ class TestProbeRedisCache:
         url_probe._warming.clear()
 
     @pytest.mark.asyncio
-    async def test_result_written_to_redis(self, monkeypatch):
-        fake = self.FakeRedis()
-        monkeypatch.setattr(url_probe, "get_redis_client", lambda: fake)
+    async def test_result_written_to_store(self, monkeypatch):
+        fake = self.FakeStore()
+        monkeypatch.setattr(url_probe, "load_probe_results", fake.load)
+        monkeypatch.setattr(url_probe, "save_probe_result", fake.save)
 
         async def ok_probe(url):
             return True
@@ -73,15 +72,16 @@ class TestProbeRedisCache:
         url = "https://example.com/ok"
         assert await url_probe.is_browsable(url) is True
 
-        key = url_probe._redis_key(url)
-        assert fake.data[key] == "1"
-        assert fake.data[key + ":ttl"] == url_probe.OK_TTL
+        key = url_probe._url_hash(url)
+        assert fake.data[key] is True
+        assert fake.ttls[key] == url_probe.OK_TTL
 
     @pytest.mark.asyncio
-    async def test_redis_hit_skips_probe_after_restart(self, monkeypatch):
-        """内存缓存清空（模拟重启）后应命中 Redis，不再发起网络探测。"""
-        fake = self.FakeRedis()
-        monkeypatch.setattr(url_probe, "get_redis_client", lambda: fake)
+    async def test_store_hit_skips_probe_after_restart(self, monkeypatch):
+        """内存缓存清空（模拟重启）后应命中 PG 缓存表，不再发起网络探测。"""
+        fake = self.FakeStore()
+        monkeypatch.setattr(url_probe, "load_probe_results", fake.load)
+        monkeypatch.setattr(url_probe, "save_probe_result", fake.save)
 
         calls = []
 
@@ -93,18 +93,20 @@ class TestProbeRedisCache:
 
         url = "https://example.com/dead"
         assert await url_probe.is_browsable(url) is False
-        assert fake.data[url_probe._redis_key(url)] == "0"
-        assert fake.data[url_probe._redis_key(url) + ":ttl"] == url_probe.FAIL_TTL
+        key = url_probe._url_hash(url)
+        assert fake.data[key] is False
+        assert fake.ttls[key] == url_probe.FAIL_TTL
 
         url_probe._cache.clear()
         assert await url_probe.is_browsable(url) is False
-        assert calls == [url]  # 第二轮走 Redis，未再探测
+        assert calls == [url]  # 第二轮走 PG 缓存，未再探测
 
     @pytest.mark.asyncio
-    async def test_get_probe_cache_reads_redis_without_probing(self, monkeypatch):
-        fake = self.FakeRedis()
-        fake.data[url_probe._redis_key("https://example.com/dead")] = "0"
-        monkeypatch.setattr(url_probe, "get_redis_client", lambda: fake)
+    async def test_get_probe_cache_reads_store_without_probing(self, monkeypatch):
+        fake = self.FakeStore()
+        fake.data[url_probe._url_hash("https://example.com/dead")] = False
+        monkeypatch.setattr(url_probe, "load_probe_results", fake.load)
+        monkeypatch.setattr(url_probe, "save_probe_result", fake.save)
 
         async def must_not_probe(url):
             raise AssertionError("缓存命中时不应发起探测")
@@ -115,6 +117,29 @@ class TestProbeRedisCache:
             ["https://example.com/dead", "tianapi://douyinhot"]
         )
         assert result == {"https://example.com/dead": False}
+
+    @pytest.mark.asyncio
+    async def test_store_failure_degrades_to_memory(self, monkeypatch):
+        """PG 缓存不可用时不能影响探测结果，只降级为纯内存。"""
+
+        async def broken_load(hashes):
+            raise RuntimeError("db down")
+
+        async def broken_save(url_hash, browsable, ttl):
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(url_probe, "load_probe_results", broken_load)
+        monkeypatch.setattr(url_probe, "save_probe_result", broken_save)
+
+        async def ok_probe(url):
+            return True
+
+        monkeypatch.setattr(url_probe, "_probe", ok_probe)
+
+        url = "https://example.com/degraded"
+        assert await url_probe.is_browsable(url) is True
+        # 内存快路径仍生效，不再重复探测
+        assert await url_probe.is_browsable(url) is True
 
     @pytest.mark.asyncio
     async def test_warm_probes_in_background_and_dedupes(self, monkeypatch):
@@ -153,8 +178,9 @@ class TestTrustedHosts:
     @pytest.mark.asyncio
     async def test_zhihu_skips_probe_and_overwrites_stale_false(self, monkeypatch):
         """知乎对机房 IP 返回 403，但浏览器可打开：不能探测，且要覆盖旧的 false 结论。"""
-        fake = TestProbeRedisCache.FakeRedis()
-        monkeypatch.setattr(url_probe, "get_redis_client", lambda: fake)
+        fake = TestProbeStoreCache.FakeStore()
+        monkeypatch.setattr(url_probe, "load_probe_results", fake.load)
+        monkeypatch.setattr(url_probe, "save_probe_result", fake.save)
 
         async def must_not_probe(url):
             raise AssertionError("白名单域名不应发起探测")
@@ -162,14 +188,14 @@ class TestTrustedHosts:
         monkeypatch.setattr(url_probe, "_probe", must_not_probe)
 
         url = "https://www.zhihu.com/question/2104704747362054197"
-        key = url_probe._redis_key(url)
-        fake.data[key] = "0"  # 修复前遗留的失败结论
+        key = url_probe._url_hash(url)
+        fake.data[key] = False  # 修复前遗留的失败结论
 
         assert await url_probe.is_browsable(url) is True
-        assert fake.data[key] == "1"
+        assert fake.data[key] is True
 
-        # 即使 Redis 仍是旧值，详情接口读缓存也必须返回可浏览
-        fake.data[key] = "0"
+        # 即使 PG 缓存仍是旧值，详情接口读缓存也必须返回可浏览
+        fake.data[key] = False
         url_probe._cache.clear()
         assert await url_probe.get_probe_cache([url]) == {url: True}
 
